@@ -1,0 +1,29 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: bridge
+      POSTGRES_USER: bridge
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bridge"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  bridge:
+    build: .
+    environment:
+      PGHOST: db
+      PGDATABASE: bridge
+      PGUSER: bridge
+      PGPASSWORD: ${POSTGRES_PASSWORD:?required}
+      PARTICIPANTS_JSON: ${PARTICIPANTS_JSON:?required}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+volumes:
+  db:

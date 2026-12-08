@@ -1,0 +1,25 @@
+name: Prototype smoke test
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+  workflow_dispatch:
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start
+        run: |
+          export POSTGRES_PASSWORD=$(openssl rand -hex 24)
+          export PARTICIPANTS_JSON='{"dot":"test-token-dot-12345678901234567890","specialist":"test-token-specialist-12345678901234567890"}'
+          docker compose up -d --build
+          for i in $(seq 1 60); do curl -fsS http://localhost:8000/health && exit 0; sleep 2; done
+          docker compose logs
+          exit 1
+      - name: Verify authentication
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/api/requests)" = 401
+          curl -fsS -H 'Authorization: Bearer test-token-dot-12345678901234567890' http://localhost:8000/api/requests
+      - if: always()
+        run: docker compose down -v
