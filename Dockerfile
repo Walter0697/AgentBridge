@@ -2,6 +2,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && useradd -u 10001 bridge
+RUN mkdir /data && chown bridge:bridge /data
 COPY app.py .
 USER bridge
 EXPOSE 8000
