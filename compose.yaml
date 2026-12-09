@@ -4,7 +4,17 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_PATH: /data/agentbridge.db
-      PARTICIPANTS_JSON: ${PARTICIPANTS_JSON:?required}
+      PARTICIPANTS_JSON: ${PARTICIPANTS_JSON:-{}}
+      AUTH_LOCAL_ENABLED: ${AUTH_LOCAL_ENABLED:-true}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      AUTH_OIDC_ENABLED: ${AUTH_OIDC_ENABLED:-false}
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_ALLOWED_SUBJECT: ${OIDC_ALLOWED_SUBJECT:-}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8000}
+      SESSION_SECRET: ${SESSION_SECRET:-}
     volumes:
       - data:/data
     ports:
