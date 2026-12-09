@@ -1,0 +1,4 @@
+services:
+  bridge:
+    image: ${AGENTBRIDGE_IMAGE:-ghcr.io/walter0697/agentbridge:edge}
+    build: !reset null
