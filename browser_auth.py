@@ -1,0 +1,98 @@
+import os, secrets, hashlib, hmac, time, html
+from urllib.parse import parse_qs, urlsplit
+from fastapi import Request, HTTPException
+from fastapi.responses import HTMLResponse, RedirectResponse
+from authlib.integrations.starlette_client import OAuth
+from starlette.middleware.sessions import SessionMiddleware
+
+def enabled(name, default="false"):
+    return os.getenv(name, default).lower() == "true"
+
+def digest(s):
+    return hashlib.sha256(s.encode()).hexdigest()
+
+def password_hash(password, salt):
+    return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1).hex()
+
+def install(app, run, db):
+    local = enabled("AUTH_LOCAL_ENABLED", "true")
+    oidc = enabled("AUTH_OIDC_ENABLED")
+    public = os.getenv("PUBLIC_URL", "http://localhost:8000").rstrip("/")
+    secure = public.startswith("https://")
+    secret = os.getenv("SESSION_SECRET", "")
+    if oidc and len(secret) < 32:
+        raise RuntimeError("OIDC requires SESSION_SECRET of at least 32 characters")
+    app.add_middleware(SessionMiddleware, secret_key=secret or secrets.token_hex(32), session_cookie="bridge_oidc", https_only=secure, same_site="lax", max_age=600)
+    oauth = OAuth()
+    if oidc:
+        oauth.register("provider", client_id=os.environ["OIDC_CLIENT_ID"], client_secret=os.environ["OIDC_CLIENT_SECRET"], server_metadata_url=os.environ["OIDC_ISSUER_URL"].rstrip("/")+"/.well-known/openid-configuration", client_kwargs={"scope":"openid profile email", "code_challenge_method":"S256"})
+    def initialize(c):
+        c.execute("CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, email text NOT NULL, salt text, password text, issuer text, subject text, UNIQUE(issuer,subject))")
+        c.execute("CREATE TABLE IF NOT EXISTS sessions (token text PRIMARY KEY, user_id text NOT NULL, expires integer NOT NULL)")
+        email=os.getenv("ADMIN_EMAIL","").strip().lower()
+        password=os.getenv("ADMIN_PASSWORD","")
+        if local and email and password:
+            if len(password)<12: raise RuntimeError("ADMIN_PASSWORD must be at least 12 characters")
+            salt=secrets.token_hex(16)
+            c.execute("INSERT OR IGNORE INTO users(id,email,salt,password) VALUES (?,?,?,?)",("local-admin",email,salt,password_hash(password,salt)))
+    def current(request):
+        token=request.cookies.get("bridge_session","")
+        return run("SELECT users.id,users.email FROM sessions JOIN users ON users.id=sessions.user_id WHERE token=? AND expires>?",(digest(token),int(time.time())),True)
+    def session(user):
+        token=secrets.token_urlsafe(32)
+        run("INSERT INTO sessions(token,user_id,expires) VALUES (?,?,?)",(digest(token),user,int(time.time())+86400*7))
+        response=RedirectResponse("/dashboard",303)
+        response.set_cookie("bridge_session",token,httponly=True,secure=secure,samesite="lax",max_age=86400*7)
+        return response
+    def origin(request):
+        expected=urlsplit(public)
+        if request.headers.get("origin") != expected.scheme+"://"+expected.netloc:
+            raise HTTPException(403,"Invalid origin")
+    @app.get("/",response_class=HTMLResponse)
+    @app.get("/login",response_class=HTMLResponse)
+    def login(request:Request):
+        if current(request): return RedirectResponse("/dashboard",303)
+        form='<form method="post" action="/login"><input name="email" type="email" required placeholder="Email"><input name="password" type="password" required placeholder="Password"><button>Sign in</button></form>' if local else ""
+        link='<a href="/auth/oidc">Sign in with identity provider</a>' if oidc else ""
+        return HTMLResponse("<h1>AgentBridge</h1>"+form+link)
+    @app.post("/login")
+    async def login_post(request:Request):
+        origin(request)
+        if not local: raise HTTPException(404)
+        data=parse_qs((await request.body()).decode())
+        email=data.get("email",[""])[0].lower()
+        password=data.get("password",[""])[0]
+        user=run("SELECT * FROM users WHERE id='local-admin' AND email=?",(email,),True)
+        if len(password)>1024 or not user or not hmac.compare_digest(password_hash(password,user["salt"]),user["password"]):
+            raise HTTPException(401,"Invalid credentials")
+        return session(user["id"])
+    @app.get("/auth/oidc")
+    async def oidc_start(request:Request):
+        if not oidc: raise HTTPException(404)
+        return await oauth.provider.authorize_redirect(request,public+"/auth/callback")
+    @app.get("/auth/callback")
+    async def oidc_callback(request:Request):
+        if not oidc: raise HTTPException(404)
+        token=await oauth.provider.authorize_access_token(request)
+        info=token.get("userinfo")
+        allowed=os.getenv("OIDC_ALLOWED_SUBJECT","")
+        if not info or not allowed or info.get("sub")!=allowed:
+            raise HTTPException(403,"OIDC subject not authorized")
+        issuer=info["iss"]
+        subject=info["sub"]
+        uid="oidc-"+digest(issuer+"|"+subject)
+        run("INSERT OR IGNORE INTO users(id,email,issuer,subject) VALUES (?,?,?,?)",(uid,info.get("email",""),issuer,subject))
+        return session(uid)
+    @app.get("/dashboard",response_class=HTMLResponse)
+    def dashboard(request:Request):
+        user=current(request)
+        if not user: return RedirectResponse("/login",303)
+        return HTMLResponse("<h1>AgentBridge dashboard</h1><p>Signed in as "+html.escape(user["email"])+"</p><form method='post' action='/logout'><button>Sign out</button></form>")
+    @app.post("/logout")
+    def logout(request:Request):
+        origin(request)
+        run("DELETE FROM sessions WHERE token=?",(digest(request.cookies.get("bridge_session","")),))
+        response=RedirectResponse("/login",303)
+        response.delete_cookie("bridge_session")
+        return response
+    return initialize
