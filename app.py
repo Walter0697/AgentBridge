@@ -5,10 +5,11 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from mcp.server.fastmcp import FastMCP
 import sqlite3
+import browser_auth
 from contextlib import closing
 
-participants = json.loads(os.environ["PARTICIPANTS_JSON"])
-if not participants or len(set(participants.values())) != len(participants) or any(len(t)<24 or t.startswith("replace-") for t in participants.values()):
+participants = json.loads(os.getenv("PARTICIPANTS_JSON", "{}"))
+if len(set(participants.values())) != len(participants) or any(len(t)<24 or t.startswith("replace-") for t in participants.values()):
     raise RuntimeError("Configure distinct random participant tokens (at least 24 characters)")
 identity = ContextVar("identity")
 mcp = FastMCP("AgentBridge", stateless_http=True, json_response=True, instructions="A communication channel between independent assistants. Preserve relevant details and source references within authorized access. Requests are asynchronous; creating one does not activate another assistant. Acknowledge results after processing.")
@@ -91,6 +92,7 @@ async def lifespan(app):
         status text NOT NULL DEFAULT 'pending', created text NOT NULL DEFAULT CURRENT_TIMESTAMP,
         lease_until text, response text, response_refs text,
         completed text, acknowledged text)""")
+        init_browser(c)
     async with mcp.session_manager.run():
         yield
 
@@ -98,7 +100,7 @@ app=FastAPI(lifespan=lifespan)
 
 @app.middleware("http")
 async def auth(request: Request, call_next):
-    if request.url.path == "/health":
+    if request.url.path in {"/health", "/", "/login", "/logout", "/dashboard", "/auth/oidc", "/auth/callback"}:
         return await call_next(request)
     header=request.headers.get("authorization","")
     token=header[7:] if header.startswith("Bearer ") else ""
@@ -117,4 +119,5 @@ def health():
 def inbox():
     return list_requests()
 
+init_browser = browser_auth.install(app, run, db)
 app.mount("/",mcp.streamable_http_app())
