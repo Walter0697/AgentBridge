@@ -1,4 +1,4 @@
-import os, secrets, hashlib, hmac, time, html
+import os, secrets, hashlib, hmac, time, html, re
 from urllib.parse import parse_qs, urlsplit
 from fastapi import Request, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -75,8 +75,8 @@ def install(app, run, db):
         if not oidc: raise HTTPException(404)
         token=await oauth.provider.authorize_access_token(request)
         info=token.get("userinfo")
-        allowed=os.getenv("OIDC_ALLOWED_SUBJECT","")
-        if not info or not allowed or info.get("sub")!=allowed:
+        allowed={s.strip() for s in os.getenv("OIDC_ALLOWED_SUBJECT","").split(",") if s.strip()}
+        if not info or not allowed or info.get("sub") not in allowed:
             raise HTTPException(403,"OIDC subject not authorized")
         issuer=info["iss"]
         subject=info["sub"]
@@ -87,7 +87,27 @@ def install(app, run, db):
     def dashboard(request:Request):
         user=current(request)
         if not user: return RedirectResponse("/login",303)
-        return HTMLResponse("<h1>AgentBridge dashboard</h1><p>Signed in as "+html.escape(user["email"])+"</p><form method='post' action='/logout'><button>Sign out</button></form>")
+        rows=run("SELECT name,token_hash IS NOT NULL AS active FROM participants WHERE owner=? ORDER BY name",(user["id"],))
+        requests=run("SELECT title,status,creator,assignee FROM requests WHERE workspace=? ORDER BY created DESC LIMIT 100",(user["id"],))
+        items="".join("<li>"+html.escape(r["name"])+(" (active)" if r["active"] else " (revoked)")+"</li>" for r in rows)
+        mailbox="".join("<li>"+html.escape(r["title"])+" — "+html.escape(r["status"])+"</li>" for r in requests)
+        return HTMLResponse("<h1>AgentBridge dashboard</h1><p>Signed in as "+html.escape(user["email"])+"</p><h2>Participants</h2><ul>"+items+"</ul><form method='post' action='/dashboard/participants'><input name='name' required maxlength='64'><button name='action' value='issue'>Create or rotate token</button><button name='action' value='revoke'>Revoke token</button></form><h2>Requests</h2><ul>"+mailbox+"</ul><form method='post' action='/logout'><button>Sign out</button></form>",headers={"Cache-Control":"no-store"})
+    @app.post("/dashboard/participants")
+    async def manage_participant(request:Request):
+        origin(request)
+        user=current(request)
+        if not user: raise HTTPException(401)
+        data=parse_qs((await request.body()).decode())
+        name=data.get("name",[""])[0]
+        action=data.get("action",[""])[0]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",name): raise HTTPException(400,"Invalid participant name")
+        if action=="revoke":
+            run("UPDATE participants SET token_hash=NULL WHERE owner=? AND name=?",(user["id"],name))
+            return RedirectResponse("/dashboard",303)
+        if action!="issue": raise HTTPException(400)
+        token=secrets.token_urlsafe(32)
+        run("INSERT INTO participants(owner,name,token_hash) VALUES (?,?,?) ON CONFLICT(owner,name) DO UPDATE SET token_hash=excluded.token_hash",(user["id"],name,digest(token)))
+        return HTMLResponse("<h1>Participant token</h1><p>Copy now; this token will not be displayed again.</p><pre>"+html.escape(token)+"</pre><a href='/dashboard'>Back</a>",headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
     @app.post("/logout")
     def logout(request:Request):
         origin(request)
