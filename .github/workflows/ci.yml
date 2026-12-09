@@ -12,9 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and start
         run: |
-          export POSTGRES_PASSWORD=$(openssl rand -hex 24)
           export PARTICIPANTS_JSON='{"dot":"test-token-dot-12345678901234567890","specialist":"test-token-specialist-12345678901234567890"}'
-          echo "POSTGRES_PASSWORD=$POSTGRES_PASSWORD" >> "$GITHUB_ENV"
           echo "PARTICIPANTS_JSON=$PARTICIPANTS_JSON" >> "$GITHUB_ENV"
           docker compose up -d --build
           for i in $(seq 1 60); do curl -fsS http://localhost:8000/health && exit 0; sleep 2; done
@@ -24,5 +22,11 @@ jobs:
         run: |
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/api/requests)" = 401
           curl -fsS -H 'Authorization: Bearer test-token-dot-12345678901234567890' http://localhost:8000/api/requests
+      - name: Verify SQLite mailbox lifecycle
+        run: |
+          docker compose exec -T bridge python - < tests/test_mailbox.py
+          docker compose restart bridge
+          for i in $(seq 1 30); do curl -fsS http://localhost:8000/health && break; sleep 2; done
+          curl -fsS -H 'Authorization: Bearer test-token-dot-12345678901234567890' http://localhost:8000/api/requests | grep -q answer
       - if: always()
         run: docker compose down -v
