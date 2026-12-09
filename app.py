@@ -4,8 +4,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from mcp.server.fastmcp import FastMCP
-import psycopg
-from psycopg.rows import dict_row
+import sqlite3
+from contextlib import closing
 
 participants = json.loads(os.environ["PARTICIPANTS_JSON"])
 if not participants or len(set(participants.values())) != len(participants) or any(len(t)<24 or t.startswith("replace-") for t in participants.values()):
@@ -14,12 +14,25 @@ identity = ContextVar("identity")
 mcp = FastMCP("AgentBridge", stateless_http=True, json_response=True, instructions="A communication channel between independent assistants. Preserve relevant details and source references within authorized access. Requests are asynchronous; creating one does not activate another assistant. Acknowledge results after processing.")
 
 def db():
-    return psycopg.connect(row_factory=dict_row)
+    c = sqlite3.connect(os.environ.get("DATABASE_PATH", "/data/agentbridge.db"), timeout=10)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA busy_timeout=10000")
+    return c
+
+def decode(row):
+    if row is None:
+        return None
+    result = dict(row)
+    for key in ("refs", "response_refs"):
+        if result.get(key) is not None:
+            result[key] = json.loads(result[key])
+    return result
 
 def run(sql, args=(), one=False):
-    with db() as c:
+    with closing(db()) as c, c:
         cur = c.execute(sql, args)
-        return cur.fetchone() if one else cur.fetchall()
+        rows = cur.fetchall()
+        return decode(rows[0]) if one and rows else None if one else [decode(row) for row in rows]
 
 @mcp.tool()
 def get_identity() -> str:
@@ -35,48 +48,49 @@ def create_request(title: str, instructions: str, assigned_to: str, references: 
         raise ValueError("Choose another registered participant")
     if not title.strip() or not instructions.strip() or len(instructions)>100000:
         raise ValueError("Invalid request content")
-    return run("INSERT INTO requests(id,creator,assignee,title,instructions,refs) VALUES (%s,%s,%s,%s,%s,%s::jsonb) RETURNING *", (str(uuid.uuid4()),identity.get(),assigned_to,title,instructions,json.dumps(references or [])), True)
+    return run("INSERT INTO requests(id,creator,assignee,title,instructions,refs) VALUES (?,?,?,?,?,?) RETURNING *", (str(uuid.uuid4()),identity.get(),assigned_to,title,instructions,json.dumps(references or [])), True)
 
 @mcp.tool()
 def list_requests() -> list[dict]:
     who=identity.get()
-    return run("SELECT * FROM requests WHERE creator=%s OR assignee=%s ORDER BY created DESC LIMIT 100",(who,who))
+    return run("SELECT * FROM requests WHERE creator=? OR assignee=? ORDER BY created DESC LIMIT 100",(who,who))
 
 @mcp.tool()
 def get_request(request_id: str) -> dict:
     who=identity.get()
-    result=run("SELECT * FROM requests WHERE id=%s AND (creator=%s OR assignee=%s)",(request_id,who,who),True)
+    result=run("SELECT * FROM requests WHERE id=? AND (creator=? OR assignee=?)",(request_id,who,who),True)
     if not result: raise ValueError("Request not found")
     return result
 
 @mcp.tool()
 def accept_request(request_id: str) -> dict:
-    result=run("UPDATE requests SET status='accepted', lease_until=now()+interval '1 hour' WHERE id=%s AND assignee=%s AND (status='pending' OR (status='accepted' AND lease_until<now())) RETURNING *",(request_id,identity.get()),True)
+    result=run("UPDATE requests SET status='accepted', lease_until=datetime('now', '+1 hour') WHERE id=? AND assignee=? AND (status='pending' OR (status='accepted' AND lease_until<CURRENT_TIMESTAMP)) RETURNING *",(request_id,identity.get()),True)
     if not result: raise ValueError("Request unavailable")
     return result
 
 @mcp.tool()
 def submit_response(request_id: str, content: str, references: list[dict] | None = None) -> dict:
     if not content.strip() or len(content)>200000: raise ValueError("Invalid response")
-    result=run("UPDATE requests SET status='completed', response=%s, response_refs=%s::jsonb, completed=now() WHERE id=%s AND assignee=%s AND status='accepted' AND lease_until>now() RETURNING *",(content,json.dumps(references or []),request_id,identity.get()),True)
+    result=run("UPDATE requests SET status='completed', response=?, response_refs=?, completed=CURRENT_TIMESTAMP WHERE id=? AND assignee=? AND status='accepted' AND lease_until>CURRENT_TIMESTAMP RETURNING *",(content,json.dumps(references or []),request_id,identity.get()),True)
     if not result: raise ValueError("No active claim")
     return result
 
 @mcp.tool()
 def acknowledge_response(request_id: str) -> dict:
-    result=run("UPDATE requests SET acknowledged=coalesce(acknowledged,now()) WHERE id=%s AND creator=%s AND status='completed' RETURNING *",(request_id,identity.get()),True)
+    result=run("UPDATE requests SET acknowledged=coalesce(acknowledged,CURRENT_TIMESTAMP) WHERE id=? AND creator=? AND status='completed' RETURNING *",(request_id,identity.get()),True)
     if not result: raise ValueError("No completed request")
     return result
 
 @asynccontextmanager
 async def lifespan(app):
-    with db() as c:
+    with closing(db()) as c, c:
+        c.execute("PRAGMA journal_mode=WAL")
         c.execute("""CREATE TABLE IF NOT EXISTS requests(
         id text PRIMARY KEY, creator text NOT NULL, assignee text NOT NULL,
-        title text NOT NULL, instructions text NOT NULL, refs jsonb NOT NULL,
-        status text NOT NULL DEFAULT 'pending', created timestamptz NOT NULL DEFAULT now(),
-        lease_until timestamptz, response text, response_refs jsonb,
-        completed timestamptz, acknowledged timestamptz)""")
+        title text NOT NULL, instructions text NOT NULL, refs text NOT NULL,
+        status text NOT NULL DEFAULT 'pending', created text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        lease_until text, response text, response_refs text,
+        completed text, acknowledged text)""")
     async with mcp.session_manager.run():
         yield
 
