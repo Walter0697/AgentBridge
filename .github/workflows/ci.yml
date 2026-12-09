@@ -22,5 +22,11 @@ jobs:
         run: |
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/api/requests)" = 401
           curl -fsS -H 'Authorization: Bearer test-token-dot-12345678901234567890' http://localhost:8000/api/requests
+      - name: Verify SQLite mailbox lifecycle
+        run: |
+          docker compose exec -T bridge python - < tests/test_mailbox.py
+          docker compose restart bridge
+          for i in $(seq 1 30); do curl -fsS http://localhost:8000/health && break; sleep 2; done
+          curl -fsS -H 'Authorization: Bearer test-token-dot-12345678901234567890' http://localhost:8000/api/requests | grep -q answer
       - if: always()
         run: docker compose down -v
