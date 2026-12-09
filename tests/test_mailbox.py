@@ -23,5 +23,28 @@ class Mailbox(unittest.TestCase):
         with self.assertRaises(ValueError):
             app.get_request(rid)
 
+    def test_workspace_isolation(self):
+        try:
+            for owner in ("alice", "bob"):
+                for name in ("dot", "specialist"):
+                    app.run("INSERT INTO participants(owner,name,token_hash) VALUES (?,?,?)",(owner,name,owner+name))
+            app.workspace.set("alice")
+            app.identity.set("dot")
+            req=app.create_request("private","secret","specialist")
+            app.workspace.set("bob")
+            self.assertEqual(app.list_requests(),[])
+            with self.assertRaises(ValueError):
+                app.get_request(req["id"])
+            app.identity.set("specialist")
+            with self.assertRaises(ValueError):
+                app.accept_request(req["id"])
+            with self.assertRaises(ValueError):
+                app.submit_response(req["id"],"wrong")
+            app.identity.set("dot")
+            with self.assertRaises(ValueError):
+                app.acknowledge_response(req["id"])
+        finally:
+            app.workspace.set("legacy")
+
 if __name__ == "__main__":
     unittest.main()
