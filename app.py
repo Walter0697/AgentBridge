@@ -42,7 +42,7 @@ def get_identity() -> str:
 
 @mcp.tool()
 def list_participants() -> list[str]:
-    return sorted(participants) if workspace.get()=="legacy" else [r["name"] for r in run("SELECT name FROM participants WHERE owner=? AND token_hash IS NOT NULL ORDER BY name",(workspace.get(),))]
+    return sorted(participants) if workspace.get()=="legacy" else [r["name"] for r in run("SELECT name FROM participants WHERE owner=? AND (token_hash IS NOT NULL OR EXISTS (SELECT 1 FROM oauth_tokens WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch())) ORDER BY name",(workspace.get(),))]
 
 @mcp.tool()
 def create_request(title: str, instructions: str, assigned_to: str, references: list[dict] | None = None) -> dict:
@@ -105,7 +105,7 @@ app=FastAPI(lifespan=lifespan)
 
 @app.middleware("http")
 async def auth(request: Request, call_next):
-    if request.url.path.startswith("/dashboard/") or request.url.path in {"/health", "/", "/login", "/logout", "/dashboard", "/auth/oidc", "/auth/callback"}:
+    if request.url.path.startswith(("/dashboard/","/oauth/","/.well-known/")) or request.url.path in {"/health", "/", "/login", "/logout", "/dashboard", "/auth/oidc", "/auth/callback"}:
         return await call_next(request)
     header=request.headers.get("authorization","")
     token=header[7:] if header.startswith("Bearer ") else ""
@@ -114,7 +114,10 @@ async def auth(request: Request, call_next):
     if who is None and token:
         row=run("SELECT owner,name FROM participants WHERE token_hash=?",(browser_auth.digest(token),),True)
         if row: owner,who=row["owner"],row["name"]
-    if who is None: return JSONResponse({"error":"Unauthorized"},status_code=401)
+    if who is None and token:
+        row=run("SELECT owner,participant FROM oauth_tokens WHERE hash=? AND expires>?",(browser_auth.digest(token),int(__import__("time").time())),True)
+        if row: owner,who=row["owner"],row["participant"]
+    if who is None: return JSONResponse({"error":"Unauthorized"},status_code=401,headers={"WWW-Authenticate":'Bearer resource_metadata="'+os.getenv("PUBLIC_URL","http://localhost:8000").rstrip("/")+'/.well-known/oauth-protected-resource/mcp"'})
     scope=workspace.set(owner)
     ctx=identity.set(who)
     try: return await call_next(request)
