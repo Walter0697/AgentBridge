@@ -1,3 +1,5 @@
+import mcp_oauth
+from urllib.parse import urlencode
 import os, secrets, hashlib, hmac, time, html, re
 from urllib.parse import parse_qs, urlsplit
 from fastapi import Request, HTTPException
@@ -38,10 +40,11 @@ def install(app, run, db):
     def current(request):
         token=request.cookies.get("bridge_session","")
         return run("SELECT users.id,users.email FROM sessions JOIN users ON users.id=sessions.user_id WHERE token=? AND expires>?",(digest(token),int(time.time())),True)
-    def session(user):
+    def session(user, request):
         token=secrets.token_urlsafe(32)
         run("INSERT INTO sessions(token,user_id,expires) VALUES (?,?,?)",(digest(token),user,int(time.time())+86400*7))
-        response=RedirectResponse("/dashboard",303)
+        pending=request.session.pop("oauth_pending",None)
+        response=RedirectResponse("/oauth/authorize?"+urlencode(pending) if pending else "/dashboard",303)
         response.set_cookie("bridge_session",token,httponly=True,secure=secure,samesite="lax",max_age=86400*7)
         return response
     def origin(request):
@@ -65,7 +68,7 @@ def install(app, run, db):
         user=run("SELECT * FROM users WHERE id='local-admin' AND email=?",(email,),True)
         if len(password)>1024 or not user or not hmac.compare_digest(password_hash(password,user["salt"]),user["password"]):
             raise HTTPException(401,"Invalid credentials")
-        return session(user["id"])
+        return session(user["id"],request)
     @app.get("/auth/oidc")
     async def oidc_start(request:Request):
         if not oidc: raise HTTPException(404)
@@ -84,7 +87,7 @@ def install(app, run, db):
         subject=info["sub"]
         uid="oidc-"+digest(issuer+"|"+subject)
         run("INSERT OR IGNORE INTO users(id,email,issuer,subject) VALUES (?,?,?,?)",(uid,info.get("email",""),issuer,subject))
-        return session(uid)
+        return session(uid,request)
     @app.get("/dashboard",response_class=HTMLResponse)
     def dashboard(request:Request):
         user=current(request)
@@ -117,4 +120,8 @@ def install(app, run, db):
         response=RedirectResponse("/login",303)
         response.delete_cookie("bridge_session")
         return response
-    return initialize
+    init_oauth=mcp_oauth.install(app,run,db,current,origin)
+    def initialize_all(c):
+        initialize(c)
+        init_oauth(c)
+    return initialize_all
