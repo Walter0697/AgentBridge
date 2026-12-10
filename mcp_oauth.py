@@ -5,6 +5,11 @@ from fastapi import Request, HTTPException
 from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
 from contextlib import closing
 
+def page(body, **kwargs):
+    return HTMLResponse("""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AgentBridge</title><style>
+    *{box-sizing:border-box}body{margin:0;background:#101827;color:#e5edf7;font:16px system-ui,sans-serif;min-height:100vh;padding:48px 20px}main{max-width:760px;margin:auto;background:#192536;border:1px solid #34445b;border-radius:20px;padding:32px;box-shadow:0 20px 60px #0003}header{font-size:12px;letter-spacing:.18em;color:#9ab8dc;text-transform:uppercase}h1{font-size:32px;letter-spacing:-.04em}h2{font-size:20px;margin-top:32px}p,li{line-height:1.6;color:#b9c9dd}form{display:flex;flex-wrap:wrap;gap:12px;margin:20px 0}input,button,a{font:inherit}input{min-width:0;flex:1;background:#101827;border:1px solid #52647e;color:white;padding:12px;border-radius:9px}button,a{display:inline-block;background:#a8d5ff;color:#102039;border:0;padding:12px 18px;border-radius:9px;text-decoration:none;font-weight:600;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#101827;padding:16px;border-radius:9px}label{display:grid;gap:8px;width:100%}
+    </style></head><body><main><header>Kumo HQ / AgentBridge</header>"""+body+"</main></body></html>",**kwargs)
+
 def hash_token(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
@@ -53,7 +58,7 @@ def install(app, run, db, current, origin):
             request.session["oauth_pending"]=data
             return RedirectResponse("/login",303)
         hidden="".join('<input type="hidden" name="'+html.escape(k,quote=True)+'" value="'+html.escape(v,quote=True)+'">' for k,v in data.items() if k in ("client_id","redirect_uri","response_type","code_challenge","code_challenge_method","state","resource","scope"))
-        return HTMLResponse("<h1>Authorize connection</h1><p>"+html.escape(client["name"])+" requests access to your workspace.</p><form method='post'>"+hidden+"<label>Participant name<input name='participant' required pattern='[A-Za-z0-9_-]{1,64}'></label><button>Authorize</button></form>",headers={"Cache-Control":"no-store"})
+        return page("<h1>Authorize connection</h1><p>"+html.escape(client["name"])+" requests access to your workspace.</p><form method='post'>"+hidden+"<label>Participant name<input name='participant' required pattern='[A-Za-z0-9_-]{1,64}'></label><button>Authorize</button></form>",headers={"Cache-Control":"no-store"})
     @app.post("/oauth/authorize")
     async def approve(request:Request):
         origin(request)
