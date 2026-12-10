@@ -76,7 +76,9 @@ def install(app, run, db):
         token=await oauth.provider.authorize_access_token(request)
         info=token.get("userinfo")
         allowed={s.strip() for s in os.getenv("OIDC_ALLOWED_SUBJECT","").split(",") if s.strip()}
-        if not info or not allowed or info.get("sub") not in allowed:
+        if not info or not info.get("iss") or not info.get("sub"):
+            raise HTTPException(403,"Missing validated OIDC identity")
+        if allowed and info["sub"] not in allowed:
             raise HTTPException(403,"OIDC subject not authorized")
         issuer=info["iss"]
         subject=info["sub"]
