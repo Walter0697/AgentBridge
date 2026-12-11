@@ -20,13 +20,14 @@ def install(app, run, db, current, origin):
         c.execute("CREATE TABLE IF NOT EXISTS oauth_clients (id text PRIMARY KEY, redirects text NOT NULL, name text NOT NULL)")
         c.execute("CREATE TABLE IF NOT EXISTS oauth_codes (hash text PRIMARY KEY, client text, redirect text, challenge text, owner text, participant text, expires integer)")
         c.execute("CREATE TABLE IF NOT EXISTS oauth_tokens (hash text PRIMARY KEY, client text, owner text, participant text, expires integer)")
+        c.execute("CREATE TABLE IF NOT EXISTS oauth_refresh (hash text PRIMARY KEY, client text, owner text, participant text, expires integer)")
     @app.get("/.well-known/oauth-protected-resource")
     @app.get("/.well-known/oauth-protected-resource/mcp")
     def protected():
         return {"resource":resource,"authorization_servers":[base],"scopes_supported":["mcp"],"bearer_methods_supported":["header"]}
     @app.get("/.well-known/oauth-authorization-server")
     def metadata():
-        return {"issuer":base,"authorization_endpoint":base+"/oauth/authorize","token_endpoint":base+"/oauth/token","registration_endpoint":base+"/oauth/register","response_types_supported":["code"],"grant_types_supported":["authorization_code"],"token_endpoint_auth_methods_supported":["none"],"code_challenge_methods_supported":["S256"],"scopes_supported":["mcp"]}
+        return {"issuer":base,"authorization_endpoint":base+"/oauth/authorize","token_endpoint":base+"/oauth/token","registration_endpoint":base+"/oauth/register","response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"token_endpoint_auth_methods_supported":["none"],"code_challenge_methods_supported":["S256"],"scopes_supported":["mcp"]}
     @app.post("/oauth/register",status_code=201)
     async def register(request:Request):
         import json
@@ -41,7 +42,7 @@ def install(app, run, db, current, origin):
         cid=secrets.token_urlsafe(24)
         name=str(data.get("client_name","MCP client"))[:100]
         run("INSERT INTO oauth_clients VALUES (?,?,?)",(cid,json.dumps(redirects),name))
-        return {"client_id":cid,"client_name":name,"redirect_uris":redirects,"token_endpoint_auth_method":"none","grant_types":["authorization_code"],"response_types":["code"]}
+        return {"client_id":cid,"client_name":name,"redirect_uris":redirects,"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],"response_types":["code"]}
     def validate(data):
         import json
         client=run("SELECT * FROM oauth_clients WHERE id=?",(data.get("client_id",""),),True)
@@ -77,14 +78,26 @@ def install(app, run, db, current, origin):
     @app.post("/oauth/token")
     async def token(request:Request):
         data={k:v[0] for k,v in parse_qs((await request.body()).decode()).items()}
+        if data.get("resource",resource)!=resource:
+            return JSONResponse({"error":"invalid_target"},400)
+        if data.get("grant_type")=="refresh_token":
+            now=int(time.time())
+            access,refresh=secrets.token_urlsafe(32),secrets.token_urlsafe(32)
+            with closing(db()) as c,c:
+                row=c.execute("DELETE FROM oauth_refresh WHERE hash=? AND client=? AND expires>? RETURNING *",(hash_token(data.get("refresh_token","")),data.get("client_id",""),now)).fetchone()
+                if not row: return JSONResponse({"error":"invalid_grant"},400)
+                c.execute("INSERT INTO oauth_tokens VALUES (?,?,?,?,?)",(hash_token(access),row["client"],row["owner"],row["participant"],now+3600))
+                c.execute("INSERT INTO oauth_refresh VALUES (?,?,?,?,?)",(hash_token(refresh),row["client"],row["owner"],row["participant"],now+30*86400))
+            return JSONResponse({"access_token":access,"refresh_token":refresh,"token_type":"Bearer","expires_in":3600,"scope":"mcp"},headers={"Cache-Control":"no-store"})
         verifier=data.get("code_verifier","")
         if data.get("grant_type")!="authorization_code" or not re.fullmatch(r"[A-Za-z0-9._~-]{43,128}",verifier): return JSONResponse({"error":"invalid_grant"},400)
         challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-        access=secrets.token_urlsafe(32)
+        access,refresh=secrets.token_urlsafe(32),secrets.token_urlsafe(32)
         now=int(time.time())
         with closing(db()) as c,c:
             row=c.execute("DELETE FROM oauth_codes WHERE hash=? AND client=? AND redirect=? AND challenge=? AND expires>? RETURNING *",(hash_token(data.get("code","")),data.get("client_id",""),data.get("redirect_uri",""),challenge,now)).fetchone()
             if not row: return JSONResponse({"error":"invalid_grant"},400)
             c.execute("INSERT INTO oauth_tokens VALUES (?,?,?,?,?)",(hash_token(access),row["client"],row["owner"],row["participant"],now+3600))
-        return JSONResponse({"access_token":access,"token_type":"Bearer","expires_in":3600,"scope":"mcp"},headers={"Cache-Control":"no-store"})
+            c.execute("INSERT INTO oauth_refresh VALUES (?,?,?,?,?)",(hash_token(refresh),row["client"],row["owner"],row["participant"],now+30*86400))
+        return JSONResponse({"access_token":access,"refresh_token":refresh,"token_type":"Bearer","expires_in":3600,"scope":"mcp"},headers={"Cache-Control":"no-store"})
     return initialize
