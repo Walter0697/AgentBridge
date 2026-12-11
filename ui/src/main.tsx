@@ -3,12 +3,12 @@ type Agent={name:string;active:boolean;busy:boolean};
 function Network({agents}:{agents:Agent[]}){
  const container=useRef<HTMLDivElement>(null),core=useRef<HTMLDivElement>(null);
  const refs=React.useMemo(()=>agents.map(()=>React.createRef<HTMLDivElement>()),[agents]);
- const reduced=useReducedMotion();
- return <div ref={container} className="relative flex w-full items-center justify-center overflow-hidden p-10" style={{minHeight:300}}>
+ const reduced=useReducedMotion();const [ready,setReady]=useState(false);useEffect(()=>{const frame=requestAnimationFrame(()=>setReady(true));return()=>cancelAnimationFrame(frame)},[]);
+ return <div ref={container} className="tayori-network" style={{position:"relative",display:"flex",width:"100%",alignItems:"center",justifyContent:"center",padding:40,minHeight:300,isolation:"isolate"}}>
  <div className="flex w-full max-w-lg items-center justify-between gap-10">
  {[0,1,2].map(col=><div key={col} className="flex flex-col items-center justify-center gap-10">{col===1?<div ref={core} className="beam-node beam-core"><Mail size={32}/><span className="beam-label absolute top-full mt-2">Tayori</span></div>:agents.map((a,i)=>i%2===(col===0?0:1)?<div key={a.name} className="relative"><div ref={refs[i]} className="beam-node"><Bot size={23}/></div><span className="beam-label absolute top-full left-1/2 -translate-x-1/2 mt-1 whitespace-nowrap">{a.name}</span></div>:null)}</div>)}
  </div>
- {agents.map((a,i)=><AnimatedBeam key={a.name} containerRef={container} fromRef={refs[i]} toRef={core} curvature={0} reverse={i%2===1} pathColor="#91bce9" pathWidth={2} pathOpacity={a.active?1:.6} gradientStartColor="#91bce9" gradientStopColor="#d0f4ff" duration={4} className={a.busy&&!reduced?"tayori-link":"tayori-link idle-link"}/>)}
+ {ready&&agents.map((a,i)=><AnimatedBeam key={a.name} containerRef={container} fromRef={refs[i]} toRef={core} curvature={0} reverse={i%2===1} pathColor="#91bce9" pathWidth={2} pathOpacity={a.active?1:.6} gradientStartColor="#91bce9" gradientStopColor="#d0f4ff" duration={4} className={a.busy?(reduced?"tayori-link quiet-link":"tayori-link"):"tayori-link idle-link"}/>)}
  </div>
 }
 function Theme(){useEffect(()=>{const root=document.documentElement;const sync=()=>{root.dataset.theme=root.classList.contains('dark')?'dark':'light';try{localStorage.setItem('tayori-theme',root.dataset.theme)}catch{}};const observer=new MutationObserver(sync);observer.observe(root,{attributes:true,attributeFilter:['class']});return()=>observer.disconnect()},[]);return <AnimatedThemeToggler className="theme-button" aria-label="Toggle appearance"/>}
