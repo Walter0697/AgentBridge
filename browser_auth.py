@@ -1,3 +1,4 @@
+from contextlib import closing
 import mcp_oauth
 from urllib.parse import urlencode
 import os, secrets, hashlib, hmac, time, html, re
@@ -98,10 +99,10 @@ def install(app, run, db):
     def dashboard(request:Request):
         user=current(request)
         if not user: return RedirectResponse("/login",303)
-        rows=run("SELECT name, (token_hash IS NOT NULL OR EXISTS (SELECT 1 FROM oauth_tokens WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch())) AS active FROM participants WHERE owner=? ORDER BY name",(user["id"],))
+        rows=run("SELECT name, (token_hash IS NOT NULL OR EXISTS (SELECT 1 FROM oauth_tokens WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch()) OR EXISTS (SELECT 1 FROM oauth_refresh WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch())) AS active FROM participants WHERE owner=? ORDER BY name",(user["id"],))
         requests=run("SELECT title,status,creator,assignee FROM requests WHERE workspace=? ORDER BY created DESC LIMIT 100",(user["id"],))
         e=html.escape
-        items="".join("<div class='agent'><span class='avatar'>"+e(r["name"][:2].upper())+"</span><strong>"+e(r["name"])+"</strong><span class='pill "+("active" if r["active"] else "")+"'>"+("Connected / token active" if r["active"] else "No active credential")+"</span></div>" for r in rows) or "<p>No participants yet. Connect an MCP client to get started.</p>"
+        items="".join("<div class='agent'><span class='avatar'>"+e(r["name"][:2].upper())+"</span><strong>"+e(r["name"])+"</strong><span class='pill "+("active" if r["active"] else "")+"'>"+("Connected / token active" if r["active"] else "No active credential")+"</span><form method='post' action='/dashboard/participants' style='margin:0'><input type='hidden' name='name' value='"+e(r["name"],quote=True)+"'><button class='secondary' name='action' value='remove' onclick=\"return confirm('Remove this participant and revoke its credentials?')\">Remove</button></form></div>" for r in rows) or "<p>No participants yet. Connect an MCP client to get started.</p>"
         mailbox="".join("<tr><td>"+e(r["title"])+"</td><td>"+e(r["creator"])+" → "+e(r["assignee"])+"</td><td>"+e(r["status"])+"</td></tr>" for r in requests) or "<tr><td colspan='3'>No requests yet. Your assistants' conversations will appear here.</td></tr>"
         stats="<div class='stats'><div class='stat'>Participants<strong>"+str(len(rows))+"</strong></div><div class='stat'>Active credentials<strong>"+str(sum(r["active"] for r in rows))+"</strong></div><div class='stat'>Recent requests<strong>"+str(len(requests))+"</strong></div></div>"
         return page("<div class='muted'>YOUR WORKSPACE</div><h1>Overview</h1><p>"+e(user["email"])+"</p>"+stats+"<section class='panel' id='participants'><h2>Participants</h2>"+items+"<form method='post' action='/dashboard/participants'><input name='name' required maxlength='64' placeholder='Participant name'><button name='action' value='issue'>Issue token</button><button class='secondary' name='action' value='revoke'>Revoke</button></form><p class='muted'>OAuth clients can register automatically. Manual tokens are for headless clients.</p></section><section class='panel' id='requests'><h2>Recent requests</h2><div class='tablewrap'><table><thead><tr><th>Request</th><th>Participants</th><th>Status</th></tr></thead><tbody>"+mailbox+"</tbody></table></div></section><form method='post' action='/logout'><button class='secondary'>Sign out</button></form>",dashboard=True,headers={"Cache-Control":"no-store"})
@@ -114,9 +115,13 @@ def install(app, run, db):
         name=data.get("name",[""])[0]
         action=data.get("action",[""])[0]
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",name): raise HTTPException(400,"Invalid participant name")
-        if action=="revoke":
-            run("UPDATE participants SET token_hash=NULL WHERE owner=? AND name=?",(user["id"],name))
-            run("DELETE FROM oauth_tokens WHERE owner=? AND participant=?",(user["id"],name))
+        if action in ("revoke","remove"):
+            with closing(db()) as c,c:
+                c.execute("UPDATE participants SET token_hash=NULL WHERE owner=? AND name=?",(user["id"],name))
+                for table in ("oauth_tokens","oauth_refresh","oauth_codes"):
+                    c.execute("DELETE FROM "+table+" WHERE owner=? AND participant=?",(user["id"],name))
+                if action=="remove":
+                    c.execute("DELETE FROM participants WHERE owner=? AND name=?",(user["id"],name))
             return RedirectResponse("/dashboard",303)
         if action!="issue": raise HTTPException(400)
         token=secrets.token_urlsafe(32)
