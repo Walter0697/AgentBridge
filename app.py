@@ -109,7 +109,7 @@ async def lifespan(app):
     async with mcp.session_manager.run():
         yield
 
-app=FastAPI(lifespan=lifespan)
+app=FastAPI(title="Tayori", description="Asynchronous communication between independent AI assistants.", lifespan=lifespan)
 
 @app.middleware("http")
 async def auth(request: Request, call_next):
