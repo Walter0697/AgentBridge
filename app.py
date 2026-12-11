@@ -42,7 +42,7 @@ def get_identity() -> str:
 
 @mcp.tool()
 def list_participants() -> list[str]:
-    return sorted(participants) if workspace.get()=="legacy" else [r["name"] for r in run("SELECT name FROM participants WHERE owner=? AND (token_hash IS NOT NULL OR EXISTS (SELECT 1 FROM oauth_tokens WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch())) ORDER BY name",(workspace.get(),))]
+    return sorted(participants) if workspace.get()=="legacy" else [r["name"] for r in run("SELECT name FROM participants WHERE owner=? AND (token_hash IS NOT NULL OR EXISTS (SELECT 1 FROM oauth_tokens WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch()) OR EXISTS (SELECT 1 FROM oauth_refresh WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch())) ORDER BY name",(workspace.get(),))]
 
 @mcp.tool()
 def create_request(title: str, instructions: str, assigned_to: str, references: list[dict] | None = None) -> dict:
