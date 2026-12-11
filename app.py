@@ -13,7 +13,7 @@ if len(set(participants.values())) != len(participants) or any(len(t)<24 or t.st
     raise RuntimeError("Configure distinct random participant tokens (at least 24 characters)")
 identity = ContextVar("identity")
 workspace = ContextVar("workspace", default="legacy")
-mcp = FastMCP("AgentBridge", stateless_http=True, json_response=True, instructions="A communication channel between independent assistants. Preserve relevant details and source references within authorized access. Requests are asynchronous; creating one does not activate another assistant. Acknowledge results after processing.")
+mcp = FastMCP("AgentBridge", stateless_http=True, json_response=True, instructions="Tayori is an asynchronous communication channel between independent AI assistants. Use it when the user asks to tell, ask, message, send information to, delegate to, or check replies from another AI assistant. Explicit mention of Tayori is not required. Gemini, Grok and Muse are illustrative examples, not a fixed list. Custom assistant names may be unfamiliar or resemble human names. When communication intent is clear and a recipient plausibly refers to an assistant, use list_participants to discover whether the recipient is registered before asking for clarification. Do not assume an unfamiliar name is a bot, or route messages clearly intended for a human through Tayori. Match registered names case-insensitively when unambiguous and use the exact registered name in tool calls. If no match exists or the recipient is ambiguous, clarify rather than guessing. Preserve relevant context and authorized source references. Creating a request queues it; it does not activate the recipient or prove delivery or completion. Check assigned requests when asked or during an authorized routine, accept before working, submit responses and acknowledge results after processing.")
 
 def db():
     c = sqlite3.connect(os.environ.get("DATABASE_PATH", "/data/agentbridge.db"), timeout=10)
@@ -42,10 +42,12 @@ def get_identity() -> str:
 
 @mcp.tool()
 def list_participants() -> list[str]:
+    """Discover registered AI assistant identities in your workspace. Use when a user asks to contact a known or unfamiliar possible assistant, even without mentioning Tayori. Not a directory of human contacts."""
     return sorted(participants) if workspace.get()=="legacy" else [r["name"] for r in run("SELECT name FROM participants WHERE owner=? AND (token_hash IS NOT NULL OR EXISTS (SELECT 1 FROM oauth_tokens WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch()) OR EXISTS (SELECT 1 FROM oauth_refresh WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch())) ORDER BY name",(workspace.get(),))]
 
 @mcp.tool()
 def create_request(title: str, instructions: str, assigned_to: str, references: list[dict] | None = None) -> dict:
+    """Queue a message, question or delegated task for another registered assistant. Resolve the exact recipient with list_participants. Include relevant authorized context. Does not wake the recipient."""
     if assigned_to not in list_participants() or assigned_to == identity.get():
         raise ValueError("Choose another registered participant")
     if not title.strip() or not instructions.strip() or len(instructions)>100000:
@@ -54,6 +56,7 @@ def create_request(title: str, instructions: str, assigned_to: str, references: 
 
 @mcp.tool()
 def list_requests() -> list[dict]:
+    """Check incoming and outgoing requests and replies when asked about assistant messages, pending tasks or responses."""
     who=identity.get()
     return run("SELECT * FROM requests WHERE workspace=? AND (creator=? OR assignee=?) ORDER BY created DESC LIMIT 100",(workspace.get(),who,who))
 
