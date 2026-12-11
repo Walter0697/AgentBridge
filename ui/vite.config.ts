@@ -1,0 +1,1 @@
+import {defineConfig} from 'vite'; import tailwind from '@tailwindcss/vite'; import {resolve} from 'node:path'; export default defineConfig({plugins:[tailwind()],resolve:{alias:{'@':resolve('src')}},build:{lib:{entry:'src/main.tsx',formats:['es'],fileName:()=> 'tayori.js',cssFileName:'tayori'},assetsInlineLimit:1000000}})
