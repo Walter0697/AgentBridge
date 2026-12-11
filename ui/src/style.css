@@ -2,3 +2,5 @@
 .beam-layout>svg.tayori-beam{position:absolute!important;inset:0;pointer-events:none;z-index:1;width:100%;height:100%;max-height:none;overflow:visible}.beam-layout>svg.static-beam path:nth-of-type(2){display:none}.beam-layout>svg.static-beam path:first-of-type{stroke-dasharray:4 5}@media(prefers-reduced-motion:reduce){.beam-layout>svg.tayori-beam path:nth-of-type(2){display:none}}
 
 .beam-layout>svg.network-tracks{position:absolute;inset:0;width:100%;height:100%;max-height:none;pointer-events:none;color:var(--accent);z-index:1;overflow:visible}.beam-layout>svg.tayori-beam{z-index:1}.beam-item,.beam-column{min-width:0}
+
+svg.tayori-link{position:absolute!important;top:0;left:0;pointer-events:none;z-index:1;overflow:visible}svg.tayori-link>path{fill:none!important;stroke-width:2px!important}svg.tayori-link>path:first-child{stroke:#91bce9!important;stroke-opacity:1!important}svg.idle-link>path:first-child{stroke-dasharray:3 6!important}svg.idle-link>path:nth-child(2){display:none!important}.beam-node{z-index:10}
