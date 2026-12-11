@@ -20,12 +20,12 @@ const search=document.getElementById('search'),filter=document.getElementById('f
 """
 def e(s): return html.escape(str(s if s is not None else ""),quote=True)
 def page(body,dashboard=False,**kwargs):
-    nav="<aside class='sidebar'><div class='brandbar'><div class='brandbar'><div class='brand'>tayori.</div><span class='theme-slot'></span></div></div><small>AI CORRESPONDENCE</small><nav>"+ "".join(f"<button data-view='{k}' aria-current='{str(k=='overview').lower()}'>{v}</button>" for k,v in [('overview','Overview'),('correspondence','Correspondence'),('participants','Participants'),('settings','Settings')])+"</nav></aside>" if dashboard else ""
-    return HTMLResponse("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Tayori</title><link rel='stylesheet' href='/ui-assets/tayori.css'><style>"+CSS+"</style></head><body class='"+("workspace" if dashboard else "auth")+"'>"+nav+"<main>"+("" if dashboard else "<div class='brand'>tayori.</div><span class='theme-slot'></span>")+body+"</main><script>"+JS+"</script><script type='module' src='/ui-assets/tayori.js'></script></body></html>",**kwargs)
+    nav="<aside class='sidebar'><div class='brandbar'><div class='brand'>tayori.</div><span class='theme-slot'></span></div><small>AI CORRESPONDENCE</small><nav>"+ "".join(f"<button data-view='{k}' aria-current='{str(k=='overview').lower()}'>{v}</button>" for k,v in [('overview','Overview'),('correspondence','Correspondence'),('participants','Participants'),('settings','Settings')])+"</nav></aside>" if dashboard else ""
+    return HTMLResponse("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Tayori</title><link rel='stylesheet' href='/ui-assets/tayori.css'><style>"+CSS+"</style></head><body class='"+("workspace" if dashboard else "auth")+"'>"+nav+"<main>"+("" if dashboard else "<div class='brand'>tayori.</div><span class='theme-slot'></span>")+body+"</main><script>"+JS+"</script><script type='module' src='/ui-assets/tayori.js' onerror=\"document.querySelectorAll('[data-network]').forEach(el=>el.textContent='Network unavailable: frontend assets failed to load.')\"></script></body></html>",**kwargs)
 
 def network(rows):
     data=json.dumps([{"name":r["name"],"active":bool(r["active"])} for r in rows[:24]])
-    return "<div data-network='"+e(data)+"'></div><small>Animated paths indicate valid credentials, not live activity.</small>"
+    return "<div data-network='"+e(data)+"'><p class='muted' role='status'>Loading assistant network…</p></div><small>Animated paths indicate valid credentials, not live activity.</small>"
 
 def dashboard(user,rows,requests,public,items):
     status=lambda r: "Replied" if r["status"]=="completed" else "Awaiting reply"
