@@ -1,9 +1,14 @@
+FROM node:22-bookworm-slim AS ui
+WORKDIR /ui
+COPY ui/ .
+RUN npm install --no-audit --no-fund && npx shadcn add @magicui/animated-beam @magicui/animated-theme-toggler --yes --overwrite && npm run build
 FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && useradd -u 10001 bridge
 RUN mkdir /data && chown bridge:bridge /data
 COPY app.py browser_auth.py mcp_oauth.py frontend.py .
+COPY --from=ui /ui/dist /app/ui-assets
 USER bridge
 EXPOSE 8000
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
