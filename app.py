@@ -6,6 +6,8 @@ from fastapi.responses import JSONResponse
 from mcp.server.fastmcp import FastMCP
 import sqlite3
 import browser_auth
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 from contextlib import closing
 
 participants = json.loads(os.getenv("PARTICIPANTS_JSON", "{}"))
@@ -116,7 +118,7 @@ app=FastAPI(title="Tayori", description="Asynchronous communication between inde
 
 @app.middleware("http")
 async def auth(request: Request, call_next):
-    if request.url.path.startswith(("/dashboard/","/oauth/","/.well-known/")) or request.url.path in {"/health", "/", "/login", "/logout", "/dashboard", "/auth/oidc", "/auth/callback"}:
+    if request.url.path.startswith(("/dashboard/","/oauth/","/.well-known/","/ui-assets/")) or request.url.path in {"/health", "/", "/login", "/logout", "/dashboard", "/auth/oidc", "/auth/callback"}:
         return await call_next(request)
     header=request.headers.get("authorization","")
     token=header[7:] if header.startswith("Bearer ") else ""
@@ -146,4 +148,5 @@ def inbox():
     return list_requests()
 
 init_browser = browser_auth.install(app, run, db)
+app.mount("/ui-assets",StaticFiles(directory=Path(__file__).parent/"ui-assets",check_dir=False),name="ui-assets")
 app.mount("/",mcp.streamable_http_app())
