@@ -93,7 +93,9 @@ def install(app, run, db):
         run("INSERT OR IGNORE INTO users(id,email,issuer,subject) VALUES (?,?,?,?)",(uid,info.get("email",""),issuer,subject))
         return session(uid,request)
     @app.get("/dashboard",response_class=HTMLResponse)
-    def dashboard(request:Request):
+    @app.get("/dashboard/{tab}",response_class=HTMLResponse)
+    def dashboard(request:Request, tab: str = "overview"):
+        if tab not in ("overview","correspondence","participants","settings"): raise HTTPException(404)
         user=current(request)
         if not user: return RedirectResponse("/login",303)
         rows=run("SELECT name, (token_hash IS NOT NULL OR EXISTS (SELECT 1 FROM oauth_tokens WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch()) OR EXISTS (SELECT 1 FROM oauth_refresh WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch())) AS active FROM participants WHERE owner=? ORDER BY name",(user["id"],))
