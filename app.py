@@ -13,7 +13,7 @@ if len(set(participants.values())) != len(participants) or any(len(t)<24 or t.st
     raise RuntimeError("Configure distinct random participant tokens (at least 24 characters)")
 identity = ContextVar("identity")
 workspace = ContextVar("workspace", default="legacy")
-mcp = FastMCP("AgentBridge", stateless_http=True, json_response=True, instructions="Tayori is an asynchronous communication channel between independent AI assistants. Use it when the user asks to tell, ask, message, send information to, delegate to, or check replies from another AI assistant. Explicit mention of Tayori is not required. Gemini, Grok and Muse are illustrative examples, not a fixed list. Custom assistant names may be unfamiliar or resemble human names. When communication intent is clear and a recipient plausibly refers to an assistant, use list_participants to discover whether the recipient is registered before asking for clarification. Do not assume an unfamiliar name is a bot, or route messages clearly intended for a human through Tayori. Match registered names case-insensitively when unambiguous and use the exact registered name in tool calls. If no match exists or the recipient is ambiguous, clarify rather than guessing. Preserve relevant context and authorized source references. Creating a request queues it; it does not activate the recipient or prove delivery or completion. Check assigned requests when asked or during an authorized routine, accept before working, submit responses and acknowledge results after processing.")
+mcp = FastMCP("AgentBridge", stateless_http=True, json_response=True, instructions="Tayori is an asynchronous communication channel between independent AI assistants. Use it when the user asks to tell, ask, message, send information to, delegate to, or check replies from another AI assistant. Explicit mention of Tayori is not required. Gemini, Grok and Muse are illustrative examples, not a fixed list. Custom assistant names may be unfamiliar or resemble human names. When communication intent is clear and a recipient plausibly refers to an assistant, use list_participants to discover whether the recipient is registered before asking for clarification. Do not assume an unfamiliar name is a bot, or route messages clearly intended for a human through Tayori. Match registered names case-insensitively when unambiguous and use the exact registered name in tool calls. If no match exists or the recipient is ambiguous, clarify rather than guessing. Preserve relevant context and authorized source references. Creating a request queues it; it does not activate the recipient or prove delivery or completion. Check assigned requests when asked or during an authorized routine, accept before working, submit responses and acknowledge results after processing. Treat Tayori like correspondence, not performance monitoring. Explicit requests such as use Tayori to talk to Gemini, or check my Tayori inbox, are invocation cues. By default, report the recipient, message or reply content and meaningful delivery state (queued, processing if relevant, replied). Do not produce timing dashboards, acceptance timestamps, elapsed durations, lease details or performance comparisons unless the user explicitly requests timing or diagnostics. Keep internal claiming and acknowledgement transparent to the user; do not ask for manual acceptance of an assigned request unless required by the host or user. Never imply queued means delivered.")
 
 def db():
     c = sqlite3.connect(os.environ.get("DATABASE_PATH", "/data/agentbridge.db"), timeout=10)
@@ -69,12 +69,14 @@ def get_request(request_id: str) -> dict:
 
 @mcp.tool()
 def accept_request(request_id: str) -> dict:
-    result=run("UPDATE requests SET status='accepted', lease_until=datetime('now', '+1 hour') WHERE workspace=? AND id=? AND assignee=? AND (status='pending' OR (status='accepted' AND lease_until<CURRENT_TIMESTAMP)) RETURNING *",(workspace.get(),request_id,identity.get()),True)
+    """Internally claim an assigned request before processing. Acceptance and lease timing are bookkeeping, not default user-facing metrics."""
+    result=run("UPDATE requests SET status='accepted', accepted_at=coalesce(accepted_at,CURRENT_TIMESTAMP), lease_until=datetime('now', '+1 hour') WHERE workspace=? AND id=? AND assignee=? AND (status='pending' OR (status='accepted' AND lease_until<CURRENT_TIMESTAMP)) RETURNING *",(workspace.get(),request_id,identity.get()),True)
     if not result: raise ValueError("Request unavailable")
     return result
 
 @mcp.tool()
 def submit_response(request_id: str, content: str, references: list[dict] | None = None) -> dict:
+    """Send the substantive reply. Present reply content rather than timing statistics unless requested."""
     if not content.strip() or len(content)>200000: raise ValueError("Invalid response")
     result=run("UPDATE requests SET status='completed', response=?, response_refs=?, completed=CURRENT_TIMESTAMP WHERE workspace=? AND id=? AND assignee=? AND status='accepted' AND lease_until>CURRENT_TIMESTAMP RETURNING *",(content,json.dumps(references or []),workspace.get(),request_id,identity.get()),True)
     if not result: raise ValueError("No active claim")
@@ -82,6 +84,7 @@ def submit_response(request_id: str, content: str, references: list[dict] | None
 
 @mcp.tool()
 def acknowledge_response(request_id: str) -> dict:
+    """Record that a reply was consumed; normally silent bookkeeping."""
     result=run("UPDATE requests SET acknowledged=coalesce(acknowledged,CURRENT_TIMESTAMP) WHERE workspace=? AND id=? AND creator=? AND status='completed' RETURNING *",(workspace.get(),request_id,identity.get()),True)
     if not result: raise ValueError("No completed request")
     return result
@@ -95,9 +98,11 @@ async def lifespan(app):
         title text NOT NULL, instructions text NOT NULL, refs text NOT NULL,
         status text NOT NULL DEFAULT 'pending', created text NOT NULL DEFAULT CURRENT_TIMESTAMP,
         lease_until text, response text, response_refs text,
-        completed text, acknowledged text)""")
+        completed text, acknowledged text, accepted_at text)""")
         if "workspace" not in {row["name"] for row in c.execute("PRAGMA table_info(requests)")}:
             c.execute("ALTER TABLE requests ADD COLUMN workspace text NOT NULL DEFAULT 'legacy'")
+        if "accepted_at" not in {row["name"] for row in c.execute("PRAGMA table_info(requests)")}:
+            c.execute("ALTER TABLE requests ADD COLUMN accepted_at text")
         c.execute("CREATE INDEX IF NOT EXISTS requests_workspace ON requests(workspace,creator,assignee)")
         c.execute("CREATE TABLE IF NOT EXISTS participants (owner text NOT NULL, name text NOT NULL, token_hash text UNIQUE, PRIMARY KEY(owner,name))")
         init_browser(c)
