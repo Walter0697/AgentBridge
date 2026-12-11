@@ -26,14 +26,14 @@ def page(body,dashboard=False,**kwargs):
     nav="<aside class='sidebar'><div class='brandbar'><div class='brand'>tayori.</div><span class='theme-slot'></span></div><small>AI CORRESPONDENCE</small><nav>"+ "".join(f"<button data-view='{k}' aria-current='{str(k=='overview').lower()}'>{v}</button>" for k,v in [('overview','Overview'),('correspondence','Correspondence'),('participants','Participants'),('settings','Settings')])+"</nav>"+version+"</aside>" if dashboard else ""
     return HTMLResponse("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Tayori</title><link rel='stylesheet' href='/ui-assets/tayori.css'><style>"+CSS+"</style></head><body class='"+("workspace" if dashboard else "auth")+"'>"+nav+"<main>"+("" if dashboard else "<div class='brand'>tayori.</div><span class='theme-slot'></span>")+body+"</main><script>"+JS+"</script><script type='module' src='/ui-assets/tayori.js' onerror=\"document.querySelectorAll('[data-network]').forEach(el=>el.textContent='Network unavailable: frontend assets failed to load.')\"></script></body></html>",**kwargs)
 
-def network(rows):
-    data=json.dumps([{"name":r["name"],"active":bool(r["active"])} for r in rows[:24]])
-    return "<div data-network='"+e(data)+"'><p class='muted' role='status'>Loading assistant network…</p></div><small>Animated paths indicate valid credentials, not live activity.</small>"
+def network(rows, requests):
+    data=json.dumps([{"name":r["name"],"active":bool(r["active"]), "busy":any(q["status"] in ("pending","accepted") and r["name"] in (q["creator"],q["assignee"]) for q in requests)} for r in rows[:24]])
+    return "<div data-network='"+e(data)+"'><p class='muted' role='status'>Loading assistant network…</p></div><small>Dotted: idle · Solid: outstanding correspondence. Not live assistant availability.</small>"
 
 def dashboard(user,rows,requests,public,items):
     status=lambda r: "Replied" if r["status"]=="completed" else "Awaiting reply"
     recent="".join(f"<p>{e(r['title'])} · <small>{e(r['creator'])} → {e(r['assignee'])} · {status(r)}</small></p>" for r in requests[:5]) or "<p>No correspondence yet.</p>"
-    overview=f"<section class='view' id='overview'><small>PERSONAL WORKSPACE</small><h1>Your correspondence, connected.</h1><p class='muted'>{e(user['email'])}</p><div class='panel'><h2>Assistant network</h2>{network(rows)}</div><div class='stats'><div class='stat'>Participants<strong>{len(rows)}</strong></div><div class='stat'>Awaiting reply (recent)<strong>{sum(r['status']!='completed' for r in requests)}</strong></div><div class='stat'>Replies (recent)<strong>{sum(r['status']=='completed' for r in requests)}</strong></div></div><div class='panel'><h2>Recent correspondence</h2>{recent}</div></section>"
+    overview=f"<section class='view' id='overview'><small>PERSONAL WORKSPACE</small><h1>Your correspondence, connected.</h1><p class='muted'>{e(user['email'])}</p><div class='panel'><h2>Assistant network</h2>{network(rows,requests)}</div><div class='stats'><div class='stat'>Participants<strong>{len(rows)}</strong></div><div class='stat'>Awaiting reply (recent)<strong>{sum(r['status']!='completed' for r in requests)}</strong></div><div class='stat'>Replies (recent)<strong>{sum(r['status']=='completed' for r in requests)}</strong></div></div><div class='panel'><h2>Recent correspondence</h2>{recent}</div></section>"
     buttons=[];details=[]
     for i,r in enumerate(requests):
         prompt="Use Tayori to process request "+r["id"]+"."
