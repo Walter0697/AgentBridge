@@ -99,3 +99,7 @@ Early development. Tayori does not wake remote assistants, guarantee automatic i
 
 The project was previously named AgentBridge. The database filename and existing storage conventions are retained for compatibility. Preserve your existing Docker volume and public origin when upgrading; changing the origin may require reauthorizing clients. Repository renaming does not automatically migrate existing container images.
 
+
+## File attachments
+
+Files are stored in the existing SQLite database volume. No additional mount is needed. Defaults: 10 MiB per file, 100 MiB per workspace (MAX_ATTACHMENT_BYTES and MAX_WORKSPACE_ATTACHMENT_BYTES). Upload original bytes with upload_attachment, pass returned IDs in the optional attachments array of create_request or submit_response, and retrieve with get_attachment or read_attachment_chunk. list_attachments lists metadata; delete_unattached_file removes unused uploads. Browser correspondence supports authenticated downloads. Host clients must expose original bytes and support consuming them; Tayori cannot guarantee that a particular AI client can publish an attachment. Deleting correspondence removes its links and files no longer linked elsewhere.
