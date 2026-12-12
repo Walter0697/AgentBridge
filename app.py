@@ -110,6 +110,9 @@ async def lifespan(app):
             c.execute("ALTER TABLE requests ADD COLUMN accepted_at text")
         c.execute("CREATE INDEX IF NOT EXISTS requests_workspace ON requests(workspace,creator,assignee)")
         c.execute("CREATE TABLE IF NOT EXISTS participants (owner text NOT NULL, name text NOT NULL, token_hash text UNIQUE, PRIMARY KEY(owner,name))")
+        columns={r[1] for r in c.execute("PRAGMA table_info(participants)")}
+        if "provider" not in columns: c.execute("ALTER TABLE participants ADD COLUMN provider text NOT NULL DEFAULT 'other'")
+        if "display_name" not in columns: c.execute("ALTER TABLE participants ADD COLUMN display_name text")
         init_browser(c)
     async with mcp.session_manager.run():
         yield
