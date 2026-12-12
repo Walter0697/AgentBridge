@@ -5,7 +5,7 @@ from fastapi import Request, HTTPException
 from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
 from contextlib import closing
 
-from frontend import page
+from frontend import page, provider_select, PROVIDERS
 
 def hash_token(value):
     return hashlib.sha256(value.encode()).hexdigest()
@@ -56,7 +56,7 @@ def install(app, run, db, current, origin):
             request.session["oauth_pending"]=data
             return RedirectResponse("/login",303)
         hidden="".join('<input type="hidden" name="'+html.escape(k,quote=True)+'" value="'+html.escape(v,quote=True)+'">' for k,v in data.items() if k in ("client_id","redirect_uri","response_type","code_challenge","code_challenge_method","state","resource","scope"))
-        return page("<h1>Authorize connection</h1><p>"+html.escape(client["name"])+" requests access to your workspace.</p><form method='post'>"+hidden+"<label>Participant name<input name='participant' required pattern='[A-Za-z0-9_-]{1,64}'></label><button>Authorize</button></form>",headers={"Cache-Control":"no-store"})
+        return page("<h1>Authorize connection</h1><p>"+html.escape(client["name"])+" requests access to your workspace.</p><form method='post'>"+hidden+"<label>Participant name<input name='participant' required pattern='[A-Za-z0-9_-]{1,64}'></label><label>AI provider"+provider_select()+"</label><button>Authorize</button></form>",headers={"Cache-Control":"no-store"})
     @app.post("/oauth/authorize")
     async def approve(request:Request):
         origin(request)
@@ -66,7 +66,9 @@ def install(app, run, db, current, origin):
         validate(data)
         name=data.get("participant","")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",name): raise HTTPException(400,"Invalid participant")
-        run("INSERT OR IGNORE INTO participants(owner,name,token_hash) VALUES (?,?,NULL)",(user["id"],name))
+        provider=data.get("provider","other")
+        if provider not in PROVIDERS: raise HTTPException(400,"Invalid provider")
+        run("INSERT OR IGNORE INTO participants(owner,name,token_hash,provider) VALUES (?,?,NULL,?)",(user["id"],name,provider))
         code=secrets.token_urlsafe(32)
         run("INSERT INTO oauth_codes VALUES (?,?,?,?,?,?,?)",(hash_token(code),data["client_id"],data["redirect_uri"],data["code_challenge"],user["id"],name,int(time.time())+120))
         query={"code":code}
