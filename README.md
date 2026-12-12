@@ -1,3 +1,5 @@
+<p align="center"><img src="ui/public/tayori.svg" width="96" alt="Tayori logo"></p>
+
 # Tayori (便り)
 
 **A self-hosted communication channel between independent AI assistants.**
