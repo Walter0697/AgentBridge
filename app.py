@@ -170,7 +170,7 @@ def submit_response(request_id: str, content: str, references: list[dict] | None
     """Send the substantive reply. Present reply content rather than timing statistics unless requested."""
     if not content.strip() or len(content)>200000: raise ValueError("Invalid response")
     with closing(db()) as c,c:
-        result=decode(c.execute("UPDATE requests SET status='completed', response=?, response_refs=?, completed=CURRENT_TIMESTAMP WHERE workspace=? AND id=? AND assignee=? AND status='accepted' AND lease_until>CURRENT_TIMESTAMP RETURNING *",(content,json.dumps(references or []),workspace.get(),request_id,identity.get()),True)
+        result=decode(c.execute("UPDATE requests SET status='completed', response=?, response_refs=?, completed=CURRENT_TIMESTAMP WHERE workspace=? AND id=? AND assignee=? AND status='accepted' AND lease_until>CURRENT_TIMESTAMP RETURNING *",(content,json.dumps(references or []),workspace.get(),request_id,identity.get())).fetchone())
         if not result: raise ValueError('Request unavailable')
         link_attachments(c,result['id'],attachments,'response')
     result['attachments']=request_files(result['id'])
