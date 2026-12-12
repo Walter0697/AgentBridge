@@ -1,3 +1,5 @@
+from fastapi.responses import Response
+from urllib.parse import quote
 import frontend
 from contextlib import closing
 import mcp_oauth
@@ -101,8 +103,18 @@ def install(app, run, db):
         rows=run("SELECT name, provider, display_name, (token_hash IS NOT NULL OR EXISTS (SELECT 1 FROM oauth_tokens WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch()) OR EXISTS (SELECT 1 FROM oauth_refresh WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch())) AS active FROM participants WHERE owner=? ORDER BY name",(user["id"],))
         requests=run("SELECT * FROM requests WHERE workspace=? ORDER BY created DESC LIMIT 100",(user["id"],))
         e=html.escape
+        for row in requests:
+            row['attachments']=run('SELECT a.id,a.filename,a.mime_type,a.size,l.direction FROM attachments a JOIN request_attachments l ON a.id=l.attachment_id WHERE l.request_id=? AND a.workspace=?',(row['id'],user['id']))
         items=frontend.participant_items(rows)
         return frontend.dashboard(user,rows,requests,public,items)
+    @app.get("/dashboard/attachments/{attachment_id}")
+    def download_attachment(request:Request, attachment_id:str):
+        user=current(request)
+        if not user: raise HTTPException(401)
+        with closing(db()) as c:
+            row=c.execute("SELECT * FROM attachments WHERE id=? AND workspace=?",(attachment_id,user["id"])).fetchone()
+            if not row: raise HTTPException(404)
+            return Response(row["data"],media_type="application/octet-stream",headers={"Content-Disposition":"attachment; filename*=UTF-8''"+quote(row["filename"],safe=""),"X-Content-Type-Options":"nosniff","Cache-Control":"no-store"})
     @app.post("/dashboard/correspondence/delete")
     async def delete_correspondence(request:Request):
         origin(request)
@@ -114,6 +126,10 @@ def install(app, run, db):
         with closing(db()) as c,c:
             deleted=c.execute("DELETE FROM requests WHERE id=? AND workspace=?",(request_id,user["id"]))
             if deleted.rowcount!=1: raise HTTPException(404,"Correspondence not found")
+            ids=[r[0] for r in c.execute("SELECT attachment_id FROM request_attachments WHERE request_id=?",(request_id,))]
+            c.execute("DELETE FROM request_attachments WHERE request_id=?",(request_id,))
+            for aid in ids:
+                c.execute("DELETE FROM attachments WHERE id=? AND workspace=? AND NOT EXISTS(SELECT 1 FROM request_attachments WHERE attachment_id=attachments.id)",(aid,user["id"]))
         return RedirectResponse("/dashboard/correspondence",303)
     @app.post("/dashboard/participants")
     async def manage_participant(request:Request):
