@@ -103,6 +103,18 @@ def install(app, run, db):
         e=html.escape
         items=frontend.participant_items(rows)
         return frontend.dashboard(user,rows,requests,public,items)
+    @app.post("/dashboard/correspondence/delete")
+    async def delete_correspondence(request:Request):
+        origin(request)
+        user=current(request)
+        if not user: raise HTTPException(401)
+        data=parse_qs((await request.body()).decode())
+        request_id=data.get("id",[""])[0]
+        if not request_id or len(request_id)>128: raise HTTPException(400,"Invalid request ID")
+        with closing(db()) as c,c:
+            deleted=c.execute("DELETE FROM requests WHERE id=? AND workspace=?",(request_id,user["id"]))
+            if deleted.rowcount!=1: raise HTTPException(404,"Correspondence not found")
+        return RedirectResponse("/dashboard/correspondence",303)
     @app.post("/dashboard/participants")
     async def manage_participant(request:Request):
         origin(request)
