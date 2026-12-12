@@ -8,6 +8,7 @@ CSS = """
 .brandbar{display:flex;align-items:center;justify-content:space-between;gap:12px}pre,code{font-family:"Geist Mono",monospace}
 .sidebar-version{margin-top:auto;text-align:right;font:11px "Geist Mono",monospace;color:var(--muted);padding:12px 2px 0;overflow-wrap:anywhere}.sidebar{position:sticky;top:0;height:100vh}@media(max-width:760px){.sidebar{position:static;height:auto}}
 .filterbar{display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap}.filterbar input{flex:1;min-width:100px;width:100%}.filterbar select{appearance:none;-webkit-appearance:none;min-width:100px;padding:10px 34px 10px 12px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23869bb1' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-position:right 11px center;background-size:16px;background-repeat:no-repeat;cursor:pointer}.endpoint-field{display:flex;align-items:center;gap:12px;border:1px solid var(--border);background:var(--bg);border-radius:9px;padding:8px 10px 8px 14px;max-width:760px}.endpoint-field code{flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px;user-select:all}.copy-icon{display:grid;place-items:center;flex-shrink:0;width:34px;height:34px;padding:7px;background:transparent;color:var(--accent);border-radius:6px}.copy-icon:hover{background:var(--select);opacity:1}.endpoint-meta{margin-top:12px}.copy-status{font-size:12px;color:var(--accent)}
+.person,.person-pair{display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap}.provider-avatar{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--select);color:var(--accent);flex-shrink:0}.provider-avatar svg{width:17px;height:17px}.agent>.provider-avatar{width:42px;height:42px}.message-section{border-top:1px solid var(--border);padding:24px 0;margin-top:16px}.message-section h3{font-size:12px;color:var(--muted);margin:20px 0 10px;text-transform:uppercase;letter-spacing:.06em}.reference-card{display:flex;align-items:center;gap:12px;border:1px solid var(--border);border-radius:8px;padding:12px;margin:8px 0;text-decoration:none;overflow-wrap:anywhere;color:var(--ink)}.reference-card small{display:block}.ref-symbol{color:var(--accent);font-size:20px}.markdown-body{white-space:normal;margin:14px 0}.markdown-body p,.markdown-body ul,.markdown-body ol,.markdown-body pre{margin:10px 0}.markdown-body ul{list-style:disc;padding-left:24px}.markdown-body ol{list-style:decimal;padding-left:24px}.markdown-body pre{background:var(--bg);padding:12px;overflow:auto}.markdown-body table{border-collapse:collapse;width:100%}.markdown-body td,.markdown-body th{border:1px solid var(--border);padding:8px}.participant-edit{margin:0}.participant-edit label{display:grid;gap:5px}
 """
 JS = """
 const root=document.documentElement;
@@ -21,6 +22,34 @@ document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{awai
 const search=document.getElementById('search'),filter=document.getElementById('filter');function apply(){document.querySelectorAll('[data-message]').forEach(b=>b.hidden=!(b.textContent.toLowerCase().includes(search.value.toLowerCase())&&(filter.value==='all'||b.dataset.status===filter.value)))}if(search){search.oninput=apply;filter.onchange=apply}
 """
 def e(s): return html.escape(str(s if s is not None else ""),quote=True)
+PROVIDERS={"chatgpt":"ChatGPT / OpenAI","gemini":"Gemini / Google","claude":"Claude / Anthropic","grok":"Grok / xAI","copilot":"Microsoft Copilot","perplexity":"Perplexity","deepseek":"DeepSeek","mistral":"Mistral","other":"Other / Custom assistant"}
+def provider_select(selected="other"):
+    return "<select name='provider' aria-label='AI provider'>"+ "".join(f"<option value='{k}' {'selected' if k==selected else ''}>{e(v)}</option>" for k,v in PROVIDERS.items())+"</select>"
+def avatar(provider):
+    return "<span class='provider-avatar' data-provider='"+e(provider if provider in PROVIDERS else "other")+"' aria-hidden='true'></span>"
+def participant_items(rows):
+    result=[]
+    for r in rows:
+        name=e(r["name"])
+        result.append(f"<div class='agent'>{avatar(r['provider'])}<div><strong>{e(r['display_name'] or r['name'])}</strong><div class='muted'>{name} · {e(PROVIDERS.get(r['provider'],'Other'))}</div></div><span class='pill'>{'Authorized' if r['active'] else 'No active credential'}</span><details class='participant-edit'><summary>Edit</summary><form method='post' action='/dashboard/participants'><input type='hidden' name='name' value='{name}'><label>Display name<input name='display_name' maxlength='80' value='{e(r['display_name'] or '')}'></label><label>Provider{provider_select(r['provider'])}</label><button name='action' value='edit'>Save</button><button class='secondary' name='action' value='remove' onclick=\"return confirm('Remove participant and revoke credentials?')\">Remove</button></form></details></div>")
+    return "".join(result) or "<p>No participants yet.</p>"
+def references(raw):
+    from urllib.parse import urlsplit
+    try: values=json.loads(raw) if isinstance(raw,str) else raw
+    except (ValueError,TypeError): values=[raw]
+    if not values: return "<p class='muted'>No references</p>"
+    if not isinstance(values,list): values=[values]
+    cards=[]
+    for item in values:
+        url=item.get("url",item.get("uri","")) if isinstance(item,dict) else str(item)
+        title=item.get("title",item.get("label",url)) if isinstance(item,dict) else url
+        try: parsed=urlsplit(url); safe=parsed.scheme in ("http","https") and bool(parsed.hostname)
+        except (ValueError,TypeError): safe=False
+        if safe: cards.append(f"<a class='reference-card' href='{e(url)}' target='_blank' rel='noopener noreferrer'><span class='ref-symbol'>↗</span><span><strong>{e(title or url)}</strong><small>{e(parsed.hostname)}</small></span></a>")
+        else: cards.append(f"<div class='reference-card'><span class='ref-symbol'>↗</span><span>{e(json.dumps(item,ensure_ascii=False) if isinstance(item,dict) else item)}</span></div>")
+    return "".join(cards)
+def markdown(value):
+    return "<div class='bodytext markdown-body' data-markdown='"+e(value or "")+"'>"+e(value or "")+"</div>"
 def page(body,dashboard=False,**kwargs):
     revision=os.getenv("TAYORI_VERSION","unknown")
     version="<footer class='sidebar-version' title='"+e(revision)+"'>"+e(revision[:7] if revision!="unknown" else "local build")+"</footer>"
@@ -28,20 +57,25 @@ def page(body,dashboard=False,**kwargs):
     return HTMLResponse("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Tayori</title><link rel='stylesheet' href='/ui-assets/tayori.css?v="+e(revision)+"'><style>"+CSS+"</style></head><body class='"+("workspace" if dashboard else "auth")+"'>"+nav+"<main>"+("" if dashboard else "<div class='brand'>tayori.</div><span class='theme-slot'></span>")+body+"</main><script>"+JS+"</script><script type='module' src='/ui-assets/tayori.js?v="+e(revision)+"' onerror=\"document.querySelectorAll('[data-network]').forEach(el=>el.textContent='Network unavailable: frontend assets failed to load.')\"></script></body></html>",**kwargs)
 
 def network(rows, requests):
-    data=json.dumps([{"name":r["name"],"active":bool(r["active"]), "busy":any(q["status"] in ("pending","accepted") and r["name"] in (q["creator"],q["assignee"]) for q in requests)} for r in rows[:24]])
+    data=json.dumps([{"name":r["display_name"] or r["name"],"provider":r["provider"],"active":bool(r["active"]), "busy":any(q["status"] in ("pending","accepted") and r["name"] in (q["creator"],q["assignee"]) for q in requests)} for r in rows[:24]])
     return "<div data-network='"+e(data)+"'><p class='muted' role='status'>Loading assistant network…</p></div><small>Dotted: idle · Solid: outstanding correspondence. Not live assistant availability.</small>"
 
 def dashboard(user,rows,requests,public,items):
+    directory={r["name"]:r for r in rows}
+    def person(name):
+        r=directory.get(name)
+        return "<span class='person'>"+avatar(r["provider"] if r else "other")+e((r["display_name"] or name) if r else name)+"</span>"
+    def pair(r): return "<span class='person-pair'>"+person(r["creator"])+"<span class='muted'>→</span>"+person(r["assignee"])+"</span>"
     status=lambda r: "Replied" if r["status"]=="completed" else "Awaiting reply"
-    recent="".join(f"<p>{e(r['title'])} · <small>{e(r['creator'])} → {e(r['assignee'])} · {status(r)}</small></p>" for r in requests[:5]) or "<p>No correspondence yet.</p>"
+    recent="".join(f"<p>{e(r['title'])} · <small>{pair(r)} · {status(r)}</small></p>" for r in requests[:5]) or "<p>No correspondence yet.</p>"
     overview=f"<section class='view' id='overview'><small>PERSONAL WORKSPACE</small><h1>Your correspondence, connected.</h1><p class='muted'>{e(user['email'])}</p><div class='panel'><h2>Assistant network</h2>{network(rows,requests)}</div><div class='stats'><div class='stat'>Participants<strong>{len(rows)}</strong></div><div class='stat'>Awaiting reply (recent)<strong>{sum(r['status']!='completed' for r in requests)}</strong></div><div class='stat'>Replies (recent)<strong>{sum(r['status']=='completed' for r in requests)}</strong></div></div><div class='panel'><h2>Recent correspondence</h2>{recent}</div></section>"
     buttons=[];details=[]
     for i,r in enumerate(requests):
         prompt="Use Tayori to process request "+r["id"]+"."
-        buttons.append(f"<button class='message' data-message='msg{i}' data-status='{e(r['status'])}' aria-selected='{str(i==0).lower()}'>{e(r['title'])}<small>{e(r['creator'])} → {e(r['assignee'])} · {status(r)}</small></button>")
-        reply=f"<div class='reply'><h2>Reply from {e(r['assignee'])}</h2><div class='bodytext'>{e(r['response'])}</div><details><summary>Response references</summary><pre>{e(json.dumps(r.get('response_refs') or [],ensure_ascii=False,indent=2))}</pre></details></div>" if r["status"]=="completed" else f"<h2>Continue in {e(r['assignee'])}</h2><p class='bodytext'>{e(prompt)}</p><button data-copy='{e(prompt)}'>Copy handoff prompt</button>"
+        buttons.append(f"<button class='message' data-message='msg{i}' data-status='{e(r['status'])}' aria-selected='{str(i==0).lower()}'>{e(r['title'])}<small>{pair(r)} · {status(r)}</small></button>")
+        reply=f"<section class='message-section'><h2>Response</h2>{person(r['assignee'])}{markdown(r['response'])}<h3>Response references</h3>{references(r.get('response_refs'))}</section>" if r["status"]=="completed" else f"<h2>Continue in {e(r['assignee'])}</h2><p class='bodytext'>{e(prompt)}</p><button data-copy='{e(prompt)}'>Copy handoff prompt</button>"
         technical="".join(f"<p>{e(k)}: {e(r.get(k) or 'Not recorded')}</p>" for k in ['id','created','accepted_at','completed','acknowledged'])
-        details.append(f"<article class='detail' id='msg{i}' {'hidden' if i else ''}><small>{status(r)}</small><h1>{e(r['title'])}</h1><p class='muted'>{e(r['creator'])} → {e(r['assignee'])}</p><h2>Original request</h2><p class='bodytext'>{e(r['instructions'])}</p><details><summary>Request references</summary><pre>{e(json.dumps(r.get('refs') or [],ensure_ascii=False,indent=2))}</pre></details><hr>{reply}<details><summary>Technical details</summary>{technical}</details></article>")
+        details.append(f"<article class='detail' id='msg{i}' {'hidden' if i else ''}><small>{status(r)}</small><h1>{e(r['title'])}</h1><p class='muted'>{pair(r)}</p><section class='message-section'><h2>Request</h2>{person(r['creator'])}{markdown(r['instructions'])}<h3>Request references</h3>{references(r.get('refs'))}</section>{reply}<details><summary>Technical details</summary>{technical}</details></article>")
     correspondence="<section class='view' id='correspondence' hidden><h1>Correspondence</h1><div class='split'><div class='panel'><div class='filterbar'><input id='search' placeholder='Search messages' aria-label='Search messages'><select id='filter' aria-label='Filter status'><option value='all'>All</option><option value='pending'>Queued</option><option value='accepted'>Processing</option><option value='completed'>Replied</option></select></div>"+"".join(buttons)+"</div><div class='panel'>"+("".join(details) or "<p>No correspondence yet.</p>")+"</div></div></section>"
     participants="<section class='view' id='participants' hidden><h1>Participants</h1><div class='panel'>"+items+"<form method='post' action='/dashboard/participants'><input name='name' required maxlength='64' placeholder='Participant name'><button name='action' value='issue'>Issue token</button><button class='secondary' name='action' value='revoke'>Revoke</button></form><small>OAuth clients register automatically. Manual tokens are for headless clients.</small></div></section>"
     settings=f"<section class='view' id='settings' hidden><h1>Settings</h1><div class='panel'><h2>MCP connection</h2><div class='endpoint-field'><code>{e(public+'/mcp')}</code><button type='button' class='copy-icon' data-copy='{e(public+'/mcp')}' aria-label='Copy endpoint' title='Copy endpoint'><svg viewBox='0 0 24 24' width='18' height='18' fill='none' stroke='currentColor' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'><rect x='8' y='8' width='12' height='12' rx='2'/><path d='M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2'/></svg></button></div><p class='muted endpoint-meta'>Streamable HTTP · OAuth / DCR</p><span class='copy-status' role='status'></span></div><form method='post' action='/logout'><button class='secondary'>Sign out</button></form></section>"
