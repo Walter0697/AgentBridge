@@ -98,10 +98,10 @@ def install(app, run, db):
         if tab not in ("overview","correspondence","participants","settings"): raise HTTPException(404)
         user=current(request)
         if not user: return RedirectResponse("/login",303)
-        rows=run("SELECT name, (token_hash IS NOT NULL OR EXISTS (SELECT 1 FROM oauth_tokens WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch()) OR EXISTS (SELECT 1 FROM oauth_refresh WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch())) AS active FROM participants WHERE owner=? ORDER BY name",(user["id"],))
+        rows=run("SELECT name, provider, display_name, (token_hash IS NOT NULL OR EXISTS (SELECT 1 FROM oauth_tokens WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch()) OR EXISTS (SELECT 1 FROM oauth_refresh WHERE owner=participants.owner AND participant=participants.name AND expires>unixepoch())) AS active FROM participants WHERE owner=? ORDER BY name",(user["id"],))
         requests=run("SELECT * FROM requests WHERE workspace=? ORDER BY created DESC LIMIT 100",(user["id"],))
         e=html.escape
-        items="".join("<div class='agent'><span class='avatar'>"+e(r["name"][:2].upper())+"</span><strong>"+e(r["name"])+"</strong><span class='pill "+("active" if r["active"] else "")+"'>"+("Connected / token active" if r["active"] else "No active credential")+"</span><form method='post' action='/dashboard/participants' style='margin:0'><input type='hidden' name='name' value='"+e(r["name"],quote=True)+"'><button class='secondary' name='action' value='remove' onclick=\"return confirm('Remove this participant and revoke its credentials?')\">Remove</button></form></div>" for r in rows) or "<p>No participants yet. Connect an MCP client to get started.</p>"
+        items=frontend.participant_items(rows)
         return frontend.dashboard(user,rows,requests,public,items)
     @app.post("/dashboard/participants")
     async def manage_participant(request:Request):
@@ -112,6 +112,12 @@ def install(app, run, db):
         name=data.get("name",[""])[0]
         action=data.get("action",[""])[0]
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",name): raise HTTPException(400,"Invalid participant name")
+        if action=="edit":
+            provider=data.get("provider",["other"])[0]
+            display=data.get("display_name",[""])[0].strip()
+            if provider not in frontend.PROVIDERS or len(display)>80: raise HTTPException(400,"Invalid participant metadata")
+            run("UPDATE participants SET provider=?,display_name=? WHERE owner=? AND name=?",(provider,display or None,user["id"],name))
+            return RedirectResponse("/dashboard/participants",303)
         if action in ("revoke","remove"):
             with closing(db()) as c,c:
                 c.execute("UPDATE participants SET token_hash=NULL WHERE owner=? AND name=?",(user["id"],name))
